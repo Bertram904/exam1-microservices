@@ -1,0 +1,234 @@
+version: "3.8"
+
+services:
+  api-gateway:
+    image: nginx:1.27-alpine
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./infra/nginx/api-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - staff-service
+      - customer-service
+      - laptop-service
+      - mobile-service
+      - recommend-service
+    networks:
+      - examnet
+
+  # -----------------------------
+  # Databases
+  # -----------------------------
+  mysql-staff:
+    image: mysql:8.0
+    container_name: mysql-staff
+    command: --default-authentication-plugin=mysql_native_password
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_STAFF_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: staff_db
+      MYSQL_USER: ${MYSQL_STAFF_USER:-staff_user}
+      MYSQL_PASSWORD: ${MYSQL_STAFF_PASSWORD:-staff_pass}
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-staff-data:/var/lib/mysql
+    networks:
+      - examnet
+
+  mysql-customer:
+    image: mysql:8.0
+    container_name: mysql-customer
+    command: --default-authentication-plugin=mysql_native_password
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_CUSTOMER_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: customer_db
+      MYSQL_USER: ${MYSQL_CUSTOMER_USER:-customer_user}
+      MYSQL_PASSWORD: ${MYSQL_CUSTOMER_PASSWORD:-customer_pass}
+    ports:
+      - "3308:3306"
+    volumes:
+      - mysql-customer-data:/var/lib/mysql
+    networks:
+      - examnet
+
+  postgres-laptop:
+    image: postgres:16
+    container_name: postgres-laptop
+    environment:
+      POSTGRES_DB: laptop_db
+      POSTGRES_USER: ${POSTGRES_LAPTOP_USER:-laptop_user}
+      POSTGRES_PASSWORD: ${POSTGRES_LAPTOP_PASSWORD:-laptop_pass}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-laptop-data:/var/lib/postgresql/data
+    networks:
+      - examnet
+
+  postgres-mobile:
+    image: postgres:16
+    container_name: postgres-mobile
+    environment:
+      POSTGRES_DB: mobile_db
+      POSTGRES_USER: ${POSTGRES_MOBILE_USER:-mobile_user}
+      POSTGRES_PASSWORD: ${POSTGRES_MOBILE_PASSWORD:-mobile_pass}
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres-mobile-data:/var/lib/postgresql/data
+    networks:
+      - examnet
+
+  mongo-reviews:
+    image: mongo:7
+    container_name: mongo-reviews
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-reviews-data:/data/db
+    networks:
+      - examnet
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - examnet
+
+  # -----------------------------
+  # Microservices
+  # -----------------------------
+  staff-service:
+    build:
+      context: ./services/staff_service
+      dockerfile: Dockerfile
+    container_name: staff-service
+    environment:
+      DJANGO_DEBUG: "true"
+      MYSQL_HOST: mysql-staff
+      MYSQL_PORT: 3306
+      MYSQL_DB: staff_db
+      MYSQL_USER: ${MYSQL_STAFF_USER:-staff_user}
+      MYSQL_PASSWORD: ${MYSQL_STAFF_PASSWORD:-staff_pass}
+      DJANGO_ALLOWED_HOSTS: "*"
+    depends_on:
+      - mysql-staff
+    volumes:
+      - ./services/staff_service:/app
+    networks:
+      - examnet
+    command: sh -c "python wait_for_db.py && python manage.py makemigrations --noinput && python manage.py migrate --noinput && gunicorn staff_service.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+
+  customer-service:
+    build:
+      context: ./services/customer_service
+      dockerfile: Dockerfile
+    container_name: customer-service
+    environment:
+      DJANGO_DEBUG: "true"
+      MYSQL_HOST: mysql-customer
+      MYSQL_PORT: 3306
+      MYSQL_DB: customer_db
+      MYSQL_USER: ${MYSQL_CUSTOMER_USER:-customer_user}
+      MYSQL_PASSWORD: ${MYSQL_CUSTOMER_PASSWORD:-customer_pass}
+      DJANGO_ALLOWED_HOSTS: "*"
+      LAPTOP_SERVICE_URL: http://laptop-service:8000
+      MOBILE_SERVICE_URL: http://mobile-service:8000
+      RECOMMEND_SERVICE_URL: http://recommend-service:8000
+      STAFF_SERVICE_URL: http://staff-service:8000
+    depends_on:
+      - mysql-customer
+      - laptop-service
+      - mobile-service
+      - recommend-service
+    volumes:
+      - ./services/customer_service:/app
+    networks:
+      - examnet
+    command: sh -c "python wait_for_db.py && python manage.py makemigrations --noinput && python manage.py migrate --noinput && gunicorn customer_service.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+
+  laptop-service:
+    build:
+      context: ./services/laptop_service
+      dockerfile: Dockerfile
+    container_name: laptop-service
+    environment:
+      DJANGO_DEBUG: "true"
+      POSTGRES_HOST: postgres-laptop
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: laptop_db
+      POSTGRES_USER: ${POSTGRES_LAPTOP_USER:-laptop_user}
+      POSTGRES_PASSWORD: ${POSTGRES_LAPTOP_PASSWORD:-laptop_pass}
+      DJANGO_ALLOWED_HOSTS: "*"
+    depends_on:
+      - postgres-laptop
+    volumes:
+      - ./services/laptop_service:/app
+    networks:
+      - examnet
+    command: sh -c "python wait_for_db.py && python manage.py makemigrations --noinput && python manage.py migrate --noinput && gunicorn laptop_service.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+
+  mobile-service:
+    build:
+      context: ./services/mobile_service
+      dockerfile: Dockerfile
+    container_name: mobile-service
+    environment:
+      DJANGO_DEBUG: "true"
+      POSTGRES_HOST: postgres-mobile
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: mobile_db
+      POSTGRES_USER: ${POSTGRES_MOBILE_USER:-mobile_user}
+      POSTGRES_PASSWORD: ${POSTGRES_MOBILE_PASSWORD:-mobile_pass}
+      DJANGO_ALLOWED_HOSTS: "*"
+    depends_on:
+      - postgres-mobile
+    volumes:
+      - ./services/mobile_service:/app
+    networks:
+      - examnet
+    command: sh -c "python wait_for_db.py && python manage.py makemigrations --noinput && python manage.py migrate --noinput && gunicorn mobile_service.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+
+  recommend-service:
+    build:
+      context: ./services/recommend_service
+      dockerfile: Dockerfile
+    container_name: recommend-service
+    environment:
+      DJANGO_DEBUG: "true"
+      MONGO_HOST: mongo-reviews
+      MONGO_PORT: 27017
+      MONGO_DB: reviews_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LAPTOP_SERVICE_URL: http://laptop-service:8000
+      MOBILE_SERVICE_URL: http://mobile-service:8000
+      DJANGO_ALLOWED_HOSTS: "*"
+    depends_on:
+      - mongo-reviews
+      - redis
+      - laptop-service
+      - mobile-service
+    volumes:
+      - ./services/recommend_service:/app
+    networks:
+      - examnet
+    command: sh -c "python manage.py migrate --noinput && gunicorn recommend_service.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+
+networks:
+  examnet:
+    driver: bridge
+
+volumes:
+  mysql-staff-data:
+  mysql-customer-data:
+  postgres-laptop-data:
+  postgres-mobile-data:
+  mongo-reviews-data:
+  redis-data:
+

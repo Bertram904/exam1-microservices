@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+
+# Django
+*.sqlite3
+db.sqlite3
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node / frontend (if any)
+node_modules/
+
+# IDE
+.cursor/
+.vscode/
+
+# Build / dist
+dist/
+build/
+
+# OS files
+.DS_Store
+
